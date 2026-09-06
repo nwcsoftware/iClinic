@@ -4,7 +4,7 @@ import {
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Feather } from '@expo/vector-icons'
-import { getSubscription, type DoctorMe, type SubscriptionInfo } from '../../lib/doctorApi'
+import { billingAction, getSubscription, type DoctorMe, type SubscriptionInfo } from '../../lib/doctorApi'
 import { signOut } from '../../lib/supabase'
 import { colors, radius, shadow, type } from '../../lib/theme'
 import { Card } from '../../components/ui'
@@ -30,6 +30,24 @@ export default function PaywallScreen({
   const [info, setInfo] = useState<SubscriptionInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [checking, setChecking] = useState(false)
+  const [payingWhish, setPayingWhish] = useState(false)
+  const [payError, setPayError] = useState('')
+
+  // The paywall sells the shortest plan: someone locked out wants back in, not
+  // a decision about twelve months.
+  async function payWithWhish() {
+    setPayingWhish(true)
+    setPayError('')
+    try {
+      const res = await billingAction('checkout', 'm1', 'whish')
+      if (res.url) Linking.openURL(res.url)
+      else setPayError('Whish is not available right now.')
+    } catch (e) {
+      setPayError(e instanceof Error ? e.message : 'Could not start the payment')
+    } finally {
+      setPayingWhish(false)
+    }
+  }
 
   const load = useCallback(async () => {
     try { setInfo(await getSubscription()) }
@@ -118,6 +136,33 @@ export default function PaywallScreen({
                   <Feather name="credit-card" size={18} color="#fff" />
                   <Text style={styles.payBtnText}>Pay by card</Text>
                 </Pressable>
+              </FadeInUp>
+            ) : null}
+
+            {CAN_SELL_IN_APP && info?.can_pay_by_whish ? (
+              <FadeInUp delay={135}>
+                <Pressable
+                  onPress={payWithWhish}
+                  disabled={payingWhish}
+                  style={({ pressed }) => [styles.whishBtn, pressed && { opacity: 0.85 }]}
+                >
+                  {payingWhish ? <ActivityIndicator color="#fff" /> : (
+                    <>
+                      <Feather name="smartphone" size={18} color="#fff" />
+                      <Text style={styles.payBtnText}>Pay with Whish</Text>
+                    </>
+                  )}
+                </Pressable>
+                {info?.whish_test_mode ? (
+                  <Text style={[type.sub, { marginTop: 8, textAlign: 'center' }]}>
+                    Test mode. No real money will be charged.
+                  </Text>
+                ) : null}
+                {payError ? (
+                  <Text style={[type.sub, { marginTop: 8, textAlign: 'center', color: colors.danger }]}>
+                    {payError}
+                  </Text>
+                ) : null}
               </FadeInUp>
             ) : null}
 
@@ -215,6 +260,10 @@ const styles = StyleSheet.create({
   price: { fontSize: 40, fontWeight: '800', color: '#fff', letterSpacing: -1 },
   per: { fontSize: 16, color: 'rgba(255,255,255,0.85)', fontWeight: '600' },
   perk: { flex: 1, color: 'rgba(255,255,255,0.94)', fontSize: 14, lineHeight: 20 },
+  whishBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: '#E8274B', borderRadius: radius.md, paddingVertical: 15, marginTop: 12,
+  },
   payBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
     backgroundColor: colors.doc, borderRadius: radius.md, paddingVertical: 15, marginTop: 16,

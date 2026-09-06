@@ -4,7 +4,8 @@ import { getBearerDoctor, getAccess } from '@/lib/doctor-auth'
 import { getBillingProvider, PLANS, getPlan } from '@/lib/billing'
 import { areebaConfigured, areebaIsTestMerchant } from '@/lib/areeba'
 import { paddleConfigured, paddleIsSandbox } from '@/lib/paddle'
-import { startCardCheckout } from '@/lib/billing-checkout'
+import { startCardCheckout, startWhishCheckout } from '@/lib/billing-checkout'
+import { whishConfigured, whishIsSandbox } from '@/lib/whish'
 
 // Paddle is a full Merchant of Record and owns recurring billing, so it wins
 // when configured. Areeba is the local card fallback; manual is last.
@@ -118,6 +119,9 @@ export async function GET(request: Request) {
           ...caps,
           can_pay_by_card: rail !== null || caps.can_pay_by_card,
           card_provider: rail,
+          // A wallet, offered alongside the card rail rather than instead of it.
+          can_pay_by_whish: whishConfigured(),
+          whish_test_mode: whishConfigured() && whishIsSandbox(),
           test_mode: rail === 'paddle' ? paddleIsSandbox()
             : rail === 'areeba' ? areebaIsTestMerchant()
             : false,
@@ -169,6 +173,25 @@ export async function POST(request: Request) {
     const provider = getBillingProvider()
 
     if (action === 'checkout') {
+      // Whish is a wallet, so it only runs when the doctor picked it: it is an
+      // alternative to the card rail, not a replacement for it.
+      if (body.method === 'whish') {
+        if (!whishConfigured()) {
+          return NextResponse.json({ error: 'Whish is not available right now.' }, { status: 503 })
+        }
+        // The plan key is the only thing the client chooses. The price comes
+        // from the server table, so a tampered request cannot buy a year for $1.
+        const plan = getPlan(body.plan ?? 'm1')
+        if (!plan) {
+          return NextResponse.json(
+            { error: `plan must be one of: ${Object.keys(PLANS).join(', ')}` }, { status: 400 },
+          )
+        }
+        const origin = process.env.PUBLIC_WEB_URL ?? new URL(request.url).origin
+        const { payUrl, orderId } = await startWhishCheckout(admin, doctor.id, plan, origin)
+        return NextResponse.json({ url: payUrl, order_id: orderId })
+      }
+
       // Paddle first: it is a Merchant of Record and runs the subscription.
       if (cardRail(provider.name) === 'paddle') {
         const { data: sub } = await admin

@@ -39,6 +39,8 @@ export type SubscriptionInfo = {
     note: string
   }
   checkout_url: string | null
+  can_pay_by_whish?: boolean
+  whish_test_mode?: boolean
   plans?: { key: string; months: number; amount_usd: number; label: string; save_pct: number }[]
 }
 
@@ -87,6 +89,8 @@ export type BillingInfo = {
   capabilities: {
     provider: string
     can_pay_by_card: boolean
+    can_pay_by_whish?: boolean
+    whish_test_mode?: boolean
     can_self_serve: boolean
     cancel_via_provider: boolean
     card_provider?: string | null
@@ -234,11 +238,17 @@ export async function getBilling(): Promise<BillingInfo> {
 export async function billingAction(
   action: 'checkout' | 'portal' | 'cancel' | 'resume',
   plan?: string,
+  // Which rail to pay on. Only 'whish' is named; leaving it out keeps the
+  // existing card behaviour, so older builds are unaffected.
+  method?: 'whish',
 ): Promise<{ url?: string | null; order_id?: string }> {
+  const body: Record<string, unknown> = { action }
+  if (plan) body.plan = plan
+  if (method) body.method = method
   const res = await fetch(`${API_URL}/api/doctor/billing`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await authHeader()) },
-    body: JSON.stringify(plan ? { action, plan } : { action }),
+    body: JSON.stringify(body),
   })
   return jsonOrThrow(res)
 }

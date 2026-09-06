@@ -87,11 +87,11 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
 
   useEffect(() => { load() }, [load])
 
-  async function run(action: 'checkout' | 'portal' | 'cancel' | 'resume') {
-    setBusy(action)
+  async function run(action: 'checkout' | 'portal' | 'cancel' | 'resume', method?: 'whish') {
+    setBusy(method ?? action)
     setError('')
     try {
-      const res = await billingAction(action, action === 'checkout' ? plan : undefined)
+      const res = await billingAction(action, action === 'checkout' ? plan : undefined, method)
       if ((action === 'checkout' || action === 'portal')) {
         if (res.url) Linking.openURL(res.url)
         else setError('Card payment is not set up yet. Use the transfer details below.')
@@ -237,7 +237,7 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
 
         {/* ── Actions ──────────────────────────────────────────────────────── */}
         <FadeInUp delay={110}>
-          {CAN_SELL_IN_APP && cap?.can_pay_by_card ? (
+          {CAN_SELL_IN_APP && (cap?.can_pay_by_card || cap?.can_pay_by_whish) ? (
             <>
               {info?.plans?.length && !cap.recurring ? (
                 <View style={{ marginTop: 20 }}>
@@ -268,13 +268,15 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
                 </View>
               ) : null}
 
-              {cap.test_mode ? (
+              {cap.can_pay_by_card && cap.test_mode ? (
                 <View style={styles.testBox}>
                   <Feather name="alert-triangle" size={14} color={colors.amber} />
                   <Text style={styles.testText}>Test mode. No real money will be charged.</Text>
                 </View>
               ) : null}
 
+              {cap.can_pay_by_card ? (
+                <>
               <Pressable
                 onPress={() => run('checkout')}
                 disabled={busy === 'checkout'}
@@ -294,6 +296,35 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
                   ? 'Visa, Mastercard, Amex, Apple Pay and Google Pay. Renews automatically each month. Cancel any time.'
                   : 'Works with any Visa or Mastercard, including the free virtual Visa card in the Whish app.'}
               </Text>
+                </>
+              ) : null}
+
+              {cap.can_pay_by_whish ? (
+                <>
+                  {cap.whish_test_mode ? (
+                    <View style={styles.testBox}>
+                      <Feather name="alert-triangle" size={14} color={colors.amber} />
+                      <Text style={styles.testText}>Test mode. No real money will be charged.</Text>
+                    </View>
+                  ) : null}
+                  <Pressable
+                    onPress={() => run('checkout', 'whish')}
+                    disabled={busy === 'whish'}
+                    style={({ pressed }) => [styles.whishBtn, pressed && { opacity: 0.85 }]}
+                  >
+                    {busy === 'whish' ? <ActivityIndicator color="#fff" /> : (
+                      <>
+                        <Feather name="smartphone" size={18} color="#fff" />
+                        <Text style={styles.payBtnText}>Pay with Whish</Text>
+                      </>
+                    )}
+                  </Pressable>
+                  <Text style={styles.cardNote}>
+                    Pays from your Whish balance. You confirm with a code Whish sends
+                    inside their app, so no card is needed.
+                  </Text>
+                </>
+              ) : null}
             </>
           ) : null}
 
@@ -444,6 +475,10 @@ const styles = StyleSheet.create({
   },
   testText: { flex: 1, color: colors.amber, fontSize: 12.5, fontWeight: '700' },
   cardNote: { ...type.small, textAlign: 'center', marginTop: 10, lineHeight: 17 },
+  whishBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: '#E8274B', borderRadius: radius.md, paddingVertical: 15, marginTop: 10,
+  },
   payBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
     backgroundColor: colors.doc, borderRadius: radius.md, paddingVertical: 15, marginTop: 16, minHeight: 52,

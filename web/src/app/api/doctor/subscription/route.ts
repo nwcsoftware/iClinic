@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getBearerDoctor, getAccess } from '@/lib/doctor-auth'
 import { PLANS } from '@/lib/billing'
+import { whishConfigured, whishIsSandbox } from '@/lib/whish'
 
 // GET /api/doctor/subscription — the doctor's own billing status, their recent
 // payments, and how to pay. Not gated: this is the page they land on when
@@ -39,6 +40,10 @@ export async function GET(request: Request) {
       payments: payments ?? [],
       instructions,
       checkout_url,
+      // The paywall offers the wallet directly; the card rail still needs a
+      // hosted checkout URL, which is why the two are reported separately.
+      can_pay_by_whish: whishConfigured(),
+      whish_test_mode: whishConfigured() && whishIsSandbox(),
       // Needed by the "I've paid" form so the doctor can say what they bought.
       plans: Object.values(PLANS),
     })

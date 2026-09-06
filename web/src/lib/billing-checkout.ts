@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createCheckoutSession, retrieveOrder } from './areeba'
+import { createCheckoutSession, retrieveOrder, type AreebaCard } from './areeba'
+import { createPayment, getPaymentStatus } from './whish'
 import type { Plan } from './billing'
 
 // How long a started-but-never-finished payment stays open before we stop
@@ -48,6 +49,60 @@ export async function startCardCheckout(
   return { orderId, sessionId, payUrl: `${origin}/pay/${encodeURIComponent(orderId)}` }
 }
 
+// Begin a Whish wallet purchase. Same discipline as the card path: the row
+// exists before the payer sees anything, so nothing can be paid without a row
+// waiting to be reconciled.
+//
+// The callback URLs must live on this server; the redirect URLs are only where
+// the person's browser lands, so they may point anywhere. Whish forwards our
+// query params unchanged, which is the only way the callback can say which
+// order it is about.
+export async function startWhishCheckout(
+  admin: SupabaseClient,
+  doctorId: string,
+  plan: Plan,
+  origin: string,
+): Promise<StartResult> {
+  const orderId = `ICL-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+
+  const { error } = await admin.from('subscription_payments').insert({
+    doctor_id: doctorId,
+    amount_usd: plan.amount_usd,
+    currency: 'USD',
+    method: 'whish',
+    status: 'pending',
+    months: plan.months,
+    provider: 'whish',
+    provider_event_id: orderId,
+    description: `iClinic ${plan.label}`,
+  })
+  if (error) throw new Error(error.message)
+
+  const ref = encodeURIComponent(orderId)
+  const callback = `${origin}/api/webhooks/whish?externalId=${ref}`
+
+  const { collectUrl } = await createPayment({
+    externalId: orderId,
+    amount: plan.amount_usd,
+    currency: 'USD',
+    invoice: `iClinic ${plan.label}`,
+    successCallbackUrl: `${callback}&r=ok`,
+    failureCallbackUrl: `${callback}&r=fail`,
+    successRedirectUrl: `${origin}/pay/return?order=${ref}`,
+    failureRedirectUrl: `${origin}/pay/return?order=${ref}`,
+  })
+
+  return { orderId, sessionId: '', payUrl: collectUrl }
+}
+
+// Both gateways answer the same question, in different words.
+type Outcome = {
+  state: 'paid' | 'failed' | 'pending' | 'not_found'
+  gateway_status: string | null
+  card: AreebaCard | null
+  reference: string | null
+}
+
 export type VerifyResult = {
   state: 'paid' | 'failed' | 'pending' | 'abandoned' | 'unknown_order'
   already_applied: boolean
@@ -64,7 +119,7 @@ export async function verifyAndApply(
 ): Promise<VerifyResult> {
   const { data: row } = await admin
     .from('subscription_payments')
-    .select('id, doctor_id, amount_usd, months, status, created_at')
+    .select('id, doctor_id, amount_usd, months, status, created_at, provider')
     .eq('provider_event_id', orderId)
     .maybeSingle()
 
@@ -72,7 +127,10 @@ export async function verifyAndApply(
   if (row.status === 'paid') return { state: 'paid', already_applied: true }
   if (row.status === 'failed') return { state: 'failed', already_applied: true }
 
-  const outcome = await retrieveOrder(orderId, simulateOutcome)
+  const provider = (row.provider as string) ?? 'areeba'
+  const outcome: Outcome = provider === 'whish'
+    ? await whishOutcome(orderId)
+    : normaliseAreeba(await retrieveOrder(orderId, simulateOutcome))
 
   // Payer never completed. Give up once it is clearly stale.
   if (outcome.state === 'not_found' || outcome.state === 'pending') {
@@ -112,6 +170,7 @@ export async function verifyAndApply(
       status: 'paid',
       card_brand: outcome.card?.brand ?? null,
       card_last4: outcome.card?.last4 ?? null,
+      reference: outcome.reference,
     })
     .eq('id', row.id)
     .eq('status', 'pending')
@@ -121,7 +180,7 @@ export async function verifyAndApply(
   if (!claimed) return { state: 'paid', already_applied: true }
 
   const months = Number(row.months ?? 1)
-  const periodEnd = await extendSubscription(admin, row.doctor_id as string, months, outcome.card)
+  const periodEnd = await extendSubscription(admin, row.doctor_id as string, months, outcome.card, provider)
 
   await admin
     .from('subscription_payments')
@@ -131,6 +190,23 @@ export async function verifyAndApply(
   return { state: 'paid', already_applied: false, months, period_end: periodEnd }
 }
 
+function normaliseAreeba(o: Awaited<ReturnType<typeof retrieveOrder>>): Outcome {
+  return { state: o.state, gateway_status: o.gateway_status, card: o.card, reference: null }
+}
+
+// Whish reports its own lifecycle on collectStatus. The important part is what
+// is NOT here: a failed attempt leaves the link payable and reports `pending`,
+// so it never reaches the failure branch and never cancels the order.
+async function whishOutcome(externalId: string): Promise<Outcome> {
+  const o = await getPaymentStatus(externalId, 'USD')
+  return {
+    state: o.state,
+    gateway_status: o.collect_status,
+    card: null,
+    reference: o.payer_phone,
+  }
+}
+
 // Extend from whichever is later: now, or the end of the period they already
 // have. Paying early must never shorten a subscription.
 async function extendSubscription(
@@ -138,6 +214,7 @@ async function extendSubscription(
   doctorId: string,
   months: number,
   card: { brand: string | null; last4: string | null; exp_month: number | null; exp_year: number | null } | null,
+  provider = 'areeba',
 ): Promise<string> {
   const { data: sub } = await admin
     .from('doctor_subscriptions')
@@ -155,7 +232,7 @@ async function extendSubscription(
     status: 'active',
     current_period_end: periodEnd,
     cancel_at_period_end: false,
-    provider: 'areeba',
+    provider,
     last_payment_at: new Date().toISOString(),
     last_payment_status: 'paid',
     updated_at: new Date().toISOString(),
@@ -196,7 +273,7 @@ export async function reconcilePending(
     .from('subscription_payments')
     .select('provider_event_id')
     .eq('status', 'pending')
-    .eq('provider', 'areeba')
+    .in('provider', ['areeba', 'whish'])
     .order('created_at', { ascending: true })
     .limit(limit)
 
