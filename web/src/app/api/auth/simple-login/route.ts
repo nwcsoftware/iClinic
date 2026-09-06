@@ -8,6 +8,9 @@ import { createAdminClient } from '@/lib/supabase/admin'
 const CREDENTIALS: Record<string, { password: string; email: string }> = {
   doctor: { password: 'doctor123', email: 'dr.lara.haddad@iclinic.demo' },
   patient: { password: 'patient123', email: 'scorpion666999@hotmail.com' },
+  // A doctor whose trial has run out, for exercising the paywall and the
+  // payment rails end to end. Nothing else uses this account.
+  expired: { password: 'expired123', email: 'test.doctor@iclinic.health' },
 }
 
 export async function POST(request: Request) {
