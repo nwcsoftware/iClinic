@@ -22,8 +22,8 @@ const STRINGS = {
   en: {
     'app.name': 'iClinic',
     'app.tagline': 'The right doctor, in minutes.\nDescribe how you feel. We handle the rest.',
-    'auth.username': 'Username',
-    'auth.usernamePlaceholder': 'doctor or patient',
+    'auth.username': 'Email or username',
+    'auth.usernamePlaceholder': 'you@clinic.com',
     'auth.password': 'Password',
     'auth.signIn': 'Sign in',
     'auth.testAccounts': 'Test accounts',
@@ -239,8 +239,8 @@ const STRINGS = {
   fr: {
     'app.name': 'iClinic',
     'app.tagline': 'Le bon médecin, en quelques minutes.\nDécrivez ce que vous ressentez. On s\'occupe du reste.',
-    'auth.username': "Nom d'utilisateur",
-    'auth.usernamePlaceholder': 'doctor ou patient',
+    'auth.username': "Email ou nom d'utilisateur",
+    'auth.usernamePlaceholder': 'vous@clinique.com',
     'auth.password': 'Mot de passe',
     'auth.signIn': 'Se connecter',
     'auth.testAccounts': 'Comptes de test',
@@ -456,8 +456,8 @@ const STRINGS = {
   ar: {
     'app.name': 'آي كلينك',
     'app.tagline': 'الطبيب المناسب، في دقائق.\nصِف ما تشعر به، ونحن نتكفّل بالباقي.',
-    'auth.username': 'اسم المستخدم',
-    'auth.usernamePlaceholder': 'doctor أو patient',
+    'auth.username': 'البريد الإلكتروني أو اسم المستخدم',
+    'auth.usernamePlaceholder': 'you@clinic.com',
     'auth.password': 'كلمة المرور',
     'auth.signIn': 'تسجيل الدخول',
     'auth.testAccounts': 'حسابات تجريبية',

@@ -97,6 +97,9 @@ export default function AuthScreen({ onAuthed, onBack }: { onAuthed: () => void;
             placeholderTextColor={colors.textFaint}
             autoCapitalize="none"
             autoCorrect={false}
+            // Most people signing in now type an email; the @ and . keys are
+            // worth having, and the keyboard still types a plain username.
+            keyboardType="email-address"
             value={username}
             onChangeText={(t) => { setUsername(t); if (error) setError('') }}
             editable={!loading}

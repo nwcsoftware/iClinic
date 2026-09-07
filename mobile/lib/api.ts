@@ -148,6 +148,30 @@ export async function loginWithPassword(
   username: string,
   password: string,
 ): Promise<{ access_token: string; refresh_token: string }> {
+  // A real account signs in against Supabase with the email it registered
+  // with. Without this, anyone who created an account on the web could not get
+  // into the app at all: the demo map below only knows its own fixed names.
+  if (username.includes('@')) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: username.trim().toLowerCase(),
+      password,
+    })
+    if (error) {
+      // Supabase distinguishes a never-confirmed account from a wrong
+      // password, and the difference is the difference between "check your
+      // email" and "you typed it wrong".
+      if (/not confirmed/i.test(error.message)) {
+        throw new Error('That account has not been confirmed yet. Check your email.')
+      }
+      throw new Error('Wrong email or password.')
+    }
+    if (!data.session) throw new Error('Wrong email or password.')
+    return {
+      access_token: data.session.access_token,
+      refresh_token: data.session.refresh_token,
+    }
+  }
+
   // Bounded, so a dead network surfaces an error instead of a spinner that
   // never stops.
   const res = await fetchWithTimeout(`${API_URL}/api/auth/simple-login`, {
