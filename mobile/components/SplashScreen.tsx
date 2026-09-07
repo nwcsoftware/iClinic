@@ -17,6 +17,17 @@ export default function SplashScreen({ onDone }: { onDone: () => void }) {
   const out = useRef(new Animated.Value(0)).current
 
   useEffect(() => {
+    // The animation's completion callback is the normal way out, but it only
+    // arrives if frames are actually being drawn. A tab opened in the
+    // background gets no animation frames at all, so the sequence never
+    // finishes and the splash would sit there until the tab is focused.
+    //
+    // A timer keeps running when frames do not, so it is the backstop: whoever
+    // gets there first ends the splash, and the other is ignored.
+    let done = false
+    const finish = () => { if (!done) { done = true; onDone() } }
+    const backstop = setTimeout(finish, 3600)
+
     Animated.sequence([
       Animated.parallel([
         Animated.timing(art_, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: native }),
@@ -35,7 +46,9 @@ export default function SplashScreen({ onDone }: { onDone: () => void }) {
       ]),
       Animated.delay(650),
       Animated.timing(out, { toValue: 1, duration: 420, easing: Easing.in(Easing.cubic), useNativeDriver: native }),
-    ]).start(() => onDone())
+    ]).start(finish)
+
+    return () => clearTimeout(backstop)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
