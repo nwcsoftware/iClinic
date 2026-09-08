@@ -8,7 +8,6 @@ import { getBilling, billingAction, type BillingInfo, type Payment } from '../..
 import { colors, radius, shadow, type } from '../../lib/theme'
 import { Card, TopBar } from '../../components/ui'
 import { DoctorAmbient, FadeInUp } from '../../components/motion'
-import ReportPaymentForm from '../../components/ReportPaymentForm'
 import { CAN_SELL_IN_APP } from '../../lib/purchases'
 
 function money(n: number): string {
@@ -118,9 +117,24 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
   const sub = info?.subscription
   const access = info?.access
   const cap = info?.capabilities
-  const inst = info?.instructions
   const isTrial = access?.is_trial ?? false
   const canceling = sub?.cancel_at_period_end ?? false
+
+  // The plan is whatever the last successful payment bought, not a field on
+  // the subscription: paying for three months and paying three times a month
+  // apart leave the same row behind, and only the payment knows the difference.
+  const lastPaid = info?.payments?.find((p) => (p.status ?? 'paid') === 'paid' && p.months)
+  const planLabel = lastPaid?.months
+    ? `${lastPaid.months} month${lastPaid.months === 1 ? '' : 's'} plan`
+    : null
+
+  // Days left, counted the way a person would: today still counts.
+  const endsAt = sub?.current_period_end ?? null
+  const daysLeft = endsAt
+    ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - Date.now()) / 86400000))
+    : null
+
+  const autoRenews = info?.auto_renews ?? false
 
   const heading = isTrial ? 'Free trial'
     : access?.status === 'active' ? 'Subscription active'
@@ -170,19 +184,34 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
               <Text style={styles.planLine}>
                 Auto-renew is off · access ends {longDate(sub?.current_period_end)}
               </Text>
-            ) : info?.next_charge ? (
-              <Text style={styles.planLine}>
-                {CAN_SELL_IN_APP
-                  ? `Next charge ${money(info.next_charge.amount_usd)} on ${longDate(info.next_charge.date)}`
-                  : `Renews on ${longDate(info.next_charge.date)}`}
-              </Text>
+            ) : access?.has_access ? (
+              <>
+                {planLabel ? (
+                  <Text style={styles.planLine}>
+                    You are on the {planLabel}
+                  </Text>
+                ) : null}
+                <Text style={[styles.planLine, planLabel ? { marginTop: 4 } : null]}>
+                  Active until {longDate(endsAt)}
+                  {daysLeft !== null ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : ''}
+                </Text>
+                {/* The one thing a doctor must not have to guess: whether
+                    anything happens by itself when this runs out. */}
+                <Text style={styles.planNote}>
+                  {autoRenews
+                    ? info?.next_charge
+                      ? `Renews automatically · next charge ${money(info.next_charge.amount_usd)} on ${longDate(info.next_charge.date)}`
+                      : 'Renews automatically'
+                    : CAN_SELL_IN_APP
+                      ? 'This does not renew by itself. Pay again before it ends to stay listed.'
+                      : 'This does not renew by itself.'}
+                </Text>
+              </>
             ) : (
               <Text style={styles.planLine}>
-                {access?.has_access
-                  ? `Active until ${longDate(sub?.current_period_end)}`
-                  : CAN_SELL_IN_APP
-                    ? 'Subscribe to appear in the patient app'
-                    : 'Not active, so patients cannot see you'}
+                {CAN_SELL_IN_APP
+                  ? 'Subscribe to appear in the patient app'
+                  : 'Not active, so patients cannot see you'}
               </Text>
             )}
           </View>
@@ -227,7 +256,7 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
                     <MaterialCommunityIcons name="credit-card-off-outline" size={19} color={colors.textFaint} />
                   </View>
                   <Text style={[type.sub, { flex: 1 }]}>
-                    No card saved. Payments so far have been recorded manually.
+                    No card saved. Paying with Whish does not need one.
                   </Text>
                 </View>
               )}
@@ -328,7 +357,7 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
             </>
           ) : null}
 
-          {CAN_SELL_IN_APP && sub ? (
+          {CAN_SELL_IN_APP && sub && (autoRenews || canceling) ? (
             canceling ? (
               <Pressable
                 onPress={() => run('resume')}
@@ -366,32 +395,6 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
           ) : null}
         </FadeInUp>
 
-        {/* ── How to pay (manual rails) ────────────────────────────────────── */}
-        {CAN_SELL_IN_APP && (inst?.whish || inst?.omt || inst?.bank) ? (
-          <FadeInUp delay={150}>
-            <Card style={{ marginTop: 16 }}>
-              <Text style={type.h2}>Other ways to pay</Text>
-              <View style={{ marginTop: 12, gap: 12 }}>
-                {inst.whish ? <PayRow icon="smartphone" label="Whish Money" value={inst.whish} /> : null}
-                {inst.omt ? <PayRow icon="map-pin" label="OMT" value={inst.omt} /> : null}
-                {inst.bank ? <PayRow icon="home" label="Bank transfer" value={inst.bank} /> : null}
-              </View>
-              <Text style={[type.sub, { marginTop: 14 }]}>{inst.note}</Text>
-              {inst.contact ? (
-                <Pressable
-                  onPress={() => Linking.openURL(`https://wa.me/${inst.contact?.replace(/[^0-9]/g, '')}`)}
-                  style={({ pressed }) => [styles.contactBtn, pressed && { backgroundColor: colors.docSoft }]}
-                >
-                  <Feather name="message-circle" size={16} color={colors.doc} />
-                  <Text style={styles.contactText}>Send receipt: {inst.contact}</Text>
-                </Pressable>
-              ) : null}
-
-              <ReportPaymentForm plans={info?.plans ?? []} onDone={load} />
-            </Card>
-          </FadeInUp>
-        ) : null}
-
         {/* ── History ──────────────────────────────────────────────────────── */}
         <FadeInUp delay={190}>
           <Text style={[type.h2, { marginTop: 26, marginBottom: 12 }]}>Billing history</Text>
@@ -422,18 +425,6 @@ export default function DoctorBillingScreen({ onBack }: { onBack: () => void }) 
   )
 }
 
-function PayRow({ icon, label, value }: { icon: keyof typeof Feather.glyphMap; label: string; value: string }) {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11 }}>
-      <View style={styles.payIcon}><Feather name={icon} size={15} color={colors.doc} /></View>
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 12.5, color: colors.textMuted, fontWeight: '600' }}>{label}</Text>
-        <Text style={{ fontSize: 15, color: colors.ink, fontWeight: '700', marginTop: 1 }}>{value}</Text>
-      </View>
-    </View>
-  )
-}
-
 const styles = StyleSheet.create({
   planCard: { backgroundColor: colors.doc, borderRadius: radius.xl, padding: 20, ...shadow.raised },
   planKicker: { color: 'rgba(255,255,255,0.78)', fontSize: 12.5, fontWeight: '700' },
@@ -445,6 +436,8 @@ const styles = StyleSheet.create({
   },
   planDivider: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.28)', marginVertical: 14 },
   planLine: { color: 'rgba(255,255,255,0.94)', fontSize: 13.5, lineHeight: 19.5 },
+  // Quieter than the facts above it: this is the caveat, not the headline.
+  planNote: { color: 'rgba(255,255,255,0.72)', fontSize: 12.5, lineHeight: 18, marginTop: 8 },
   cardIcon: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: colors.docSoft,
     alignItems: 'center', justifyContent: 'center',
@@ -506,16 +499,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.md, backgroundColor: colors.danger, minHeight: 44,
   },
   confirmGoText: { color: '#fff', fontWeight: '800', fontSize: 14 },
-  payIcon: {
-    width: 30, height: 30, borderRadius: 15, backgroundColor: colors.docSofter,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  contactBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    marginTop: 16, paddingVertical: 12, borderRadius: radius.md,
-    borderWidth: 1.5, borderColor: colors.docSoft,
-  },
-  contactText: { color: colors.doc, fontWeight: '700', fontSize: 14 },
   payRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 2 },
   payAmount: { fontSize: 16, fontWeight: '800', color: colors.ink },
   receiptBtn: {

@@ -21,7 +21,11 @@ const RICH_SUB = 'card_brand, card_last4, card_exp_month, card_exp_year, billing
 const BASE_SUB = 'status, plan, price_usd, provider, current_period_start, current_period_end, trial_end, cancel_at_period_end, provider_customer_id'
 
 const RICH_PAY = 'status, description, invoice_url, receipt_url, card_brand, card_last4, failure_reason'
-const BASE_PAY = 'id, amount_usd, currency, method, reference, period_start, period_end, created_at'
+const BASE_PAY = 'id, amount_usd, currency, method, months, reference, period_start, period_end, created_at'
+
+// Processors that bill on their own schedule. Everything else sells time in
+// blocks that simply run out.
+const RECURRING_PROVIDERS = new Set(['paddle'])
 
 type SubRow = Record<string, unknown>
 
@@ -85,10 +89,18 @@ export async function GET(request: Request) {
       : null
 
     // Only promise a charge we are actually going to make.
-    const willRenew = Boolean(sub)
+    //
+    // A wallet payment and a one-off card order leave nothing behind to charge
+    // against: Whish debits a balance once, with an OTP the payer types, and
+    // there is no mandate afterwards. Only a processor that runs the
+    // subscription itself can renew without the doctor doing anything, so
+    // everything else has to say plainly that it stops.
+    const autoRenews = Boolean(sub)
+      && RECURRING_PROVIDERS.has(String(sub!.provider ?? ''))
       && (sub!.status === 'active' || sub!.status === 'trialing')
       && sub!.cancel_at_period_end !== true
-    const next_charge = willRenew
+
+    const next_charge = autoRenews
       ? { amount_usd: Number(sub!.price_usd ?? access.price_usd), date: sub!.current_period_end as string }
       : null
 
@@ -111,6 +123,8 @@ export async function GET(request: Request) {
         : null,
       card,
       next_charge,
+      // Whether access continues on its own, or the doctor must pay again.
+      auto_renews: autoRenews,
       payments,
       capabilities: (() => {
         const caps = provider.capabilities()

@@ -56,6 +56,8 @@ export type Payment = {
   amount_usd: number
   currency: string
   method: string
+  /** How many months this payment bought. Names the plan on the billing page. */
+  months?: number | null
   reference: string | null
   period_end: string | null
   created_at: string
@@ -85,6 +87,8 @@ export type BillingInfo = {
   } | null
   card: SavedCard | null
   next_charge: { amount_usd: number; date: string } | null
+  /** True only when the processor renews by itself. Whish never does. */
+  auto_renews?: boolean
   payments: Payment[]
   capabilities: {
     provider: string
