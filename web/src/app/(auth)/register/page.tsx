@@ -29,6 +29,7 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false)
   const [otpOpen, setOtpOpen] = useState(false)
   const [otpEmail, setOtpEmail] = useState('')
+  const [notice, setNotice] = useState('')
 
   const set = (field: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((f) => ({ ...f, [field]: e.target.value }))
@@ -38,14 +39,18 @@ export default function RegisterPage() {
   const longEnough = form.password.length >= 8
   const matches = form.password.length > 0 && form.password === form.confirm
 
-  async function handleResendOtp() {
+  async function sendCode(email: string) {
     const res = await fetch('/api/auth/send-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: otpEmail }),
+      body: JSON.stringify({ email }),
     })
-    const body = await res.json()
-    if (!res.ok) throw new Error(body.error ?? 'Could not send another code.')
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.error ?? 'Could not send a code.')
+  }
+
+  async function handleResendOtp() {
+    await sendCode(otpEmail)
   }
 
   async function handleRegister(e: React.SyntheticEvent<HTMLFormElement>) {
@@ -71,7 +76,22 @@ export default function RegisterPage() {
       if (!res.ok) throw new Error(body.error ?? 'Could not create that account.')
 
       setOtpEmail(form.email)
-      setOtpOpen(true)
+
+      // The dialog counts down against a code, so one has to actually be sent.
+      // It never was: registration opened the dialog and left it waiting for
+      // something nothing had asked for.
+      try {
+        await sendCode(form.email)
+        setOtpOpen(true)
+      } catch {
+        // The account exists and is already confirmed, so the only thing lost
+        // is the shortcut straight into the dashboard. Say that, rather than
+        // leaving someone staring at a code that cannot arrive.
+        setNotice(
+          'Your account is created, but we could not email you a code just now. '
+          + 'Sign in with your email and password to continue.',
+        )
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.')
     } finally {
@@ -176,6 +196,17 @@ export default function RegisterPage() {
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 <Rule ok={longEnough}>At least 8 characters</Rule>
                 <Rule ok={matches}>Both passwords match</Rule>
+              </div>
+            ) : null}
+
+            {notice ? (
+              <div className="flex items-start gap-2 p-3"
+                style={{ background: 'var(--icl-amber-bg)', borderRadius: 'var(--icl-r-md)' }}>
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--icl-amber)' }} />
+                <span className="icl-sub" style={{ color: 'var(--icl-amber)' }}>
+                  {notice}{' '}
+                  <Link href="/login" style={{ fontWeight: 800, textDecoration: 'underline' }}>Sign in</Link>
+                </span>
               </div>
             ) : null}
 
