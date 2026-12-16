@@ -263,6 +263,32 @@ async function extendSubscription(
   return periodEnd
 }
 
+// The same thing for one doctor, cheap enough to run when they open billing.
+//
+// The scheduled sweep is the general answer, but it depends on the hosting
+// plan allowing a frequent cron. This does not: the moment a doctor comes back
+// wondering where their subscription went, their own unresolved payments are
+// re-read from the gateway. It costs nothing when there are none.
+export async function reconcileDoctor(
+  admin: SupabaseClient,
+  doctorId: string,
+): Promise<void> {
+  const { data: pending } = await admin
+    .from('subscription_payments')
+    .select('provider_event_id')
+    .eq('doctor_id', doctorId)
+    .eq('status', 'pending')
+    .in('provider', ['areeba', 'whish'])
+    .order('created_at', { ascending: true })
+    .limit(5)
+
+  for (const p of pending ?? []) {
+    const orderId = p.provider_event_id as string
+    if (!orderId) continue
+    try { await verifyAndApply(admin, orderId) } catch { /* the sweep retries */ }
+  }
+}
+
 // Re-ask the gateway about every payment we started but never resolved.
 // This is what makes a dropped redirect harmless.
 export async function reconcilePending(

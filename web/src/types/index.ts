@@ -10,8 +10,11 @@ export interface Profile {
   avatar_url: string | null
   is_active: boolean
   created_by: string | null
-  created_from_ip: string | null
-  created_from_device: string | null
+  // Written at registration and readable only by the service role: migration
+  // 0012 revoked these columns from signed-in users, so a profile fetched with
+  // someone's own session will not carry them.
+  created_from_ip?: string | null
+  created_from_device?: string | null
   created_at: string
   updated_at: string
 }

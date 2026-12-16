@@ -1,5 +1,4 @@
 import { supabase } from './supabase'
-import { fetchWithTimeout } from './session'
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL!
 
@@ -133,24 +132,14 @@ async function jsonOrThrow(res: Response) {
   return body
 }
 
-// --- Local-testing direct login (no emailed code). Returns session tokens. ---
-export async function devLogin(email: string): Promise<{ access_token: string; refresh_token: string }> {
-  const res = await fetch(`${API_URL}/api/patient/dev-login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  })
-  return jsonOrThrow(res)
-}
-
-// --- Username + password login (testing accounts). Returns session tokens. ---
+// --- Email + password login. Returns session tokens. ---
 export async function loginWithPassword(
   username: string,
   password: string,
 ): Promise<{ access_token: string; refresh_token: string }> {
-  // A real account signs in against Supabase with the email it registered
-  // with. Without this, anyone who created an account on the web could not get
-  // into the app at all: the demo map below only knows its own fixed names.
+  // Sign-in goes to Supabase with the email the account registered with. The
+  // fixed demo usernames that used to be accepted here are gone: they were
+  // hardcoded passwords into real clinician accounts.
   if (username.includes('@')) {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: username.trim().toLowerCase(),
@@ -172,14 +161,7 @@ export async function loginWithPassword(
     }
   }
 
-  // Bounded, so a dead network surfaces an error instead of a spinner that
-  // never stops.
-  const res = await fetchWithTimeout(`${API_URL}/api/auth/simple-login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  })
-  return jsonOrThrow(res)
+  throw new Error('Enter the email address you registered with.')
 }
 
 // --- AI triage (session-aware; every message is persisted server-side) ---

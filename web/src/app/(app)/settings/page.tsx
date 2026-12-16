@@ -54,7 +54,7 @@ export default function SettingsPage() {
 
     const { data: recs } = await supabase
       .from('profiles')
-      .select('*')
+      .select('id, role, full_name, display_name, specialty, specialty_id, phone, avatar_url, is_active, created_by, rating, review_count, created_at, updated_at')
       .eq('role', 'receptionist')
       .eq('created_by', profile.id)
       .order('full_name')

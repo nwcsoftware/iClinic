@@ -4,14 +4,23 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { reconcilePending } from '@/lib/billing-checkout'
 
 // Same guard style as /api/admin/subscription.
-function authorized(request: Request): boolean {
-  const expected = process.env.ADMIN_API_KEY ?? ''
+//
+// Vercel's scheduler sends CRON_SECRET, a human sends ADMIN_API_KEY, and both
+// are compared in constant time. A secret shorter than 16 characters is
+// treated as unset rather than as a weak key.
+function matches(given: string, expected: string): boolean {
   if (expected.length < 16) return false
-  const header = request.headers.get('authorization') ?? ''
-  const given = header.startsWith('Bearer ') ? header.slice(7) : ''
   const a = Buffer.from(given)
   const b = Buffer.from(expected)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+function authorized(request: Request): boolean {
+  const header = request.headers.get('authorization') ?? ''
+  const given = header.startsWith('Bearer ') ? header.slice(7) : ''
+  if (!given) return false
+  return matches(given, process.env.ADMIN_API_KEY ?? '')
+    || matches(given, process.env.CRON_SECRET ?? '')
 }
 
 // POST /api/admin/billing/reconcile   (Bearer ADMIN_API_KEY)
@@ -34,4 +43,12 @@ export async function POST(request: Request) {
     console.error('billing reconcile error:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
+}
+
+// GET is the same job, for Vercel's scheduler: cron jobs are delivered as GET
+// and carry CRON_SECRET. Without that variable set, Vercel sends no
+// Authorization header at all and this correctly refuses, so the schedule is
+// only live once the secret exists.
+export async function GET(request: Request) {
+  return POST(request)
 }

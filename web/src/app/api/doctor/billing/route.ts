@@ -4,7 +4,7 @@ import { getBearerDoctor, getAccess } from '@/lib/doctor-auth'
 import { getBillingProvider, PLANS, getPlan } from '@/lib/billing'
 import { areebaConfigured, areebaIsTestMerchant } from '@/lib/areeba'
 import { paddleConfigured, paddleIsSandbox } from '@/lib/paddle'
-import { startCardCheckout, startWhishCheckout } from '@/lib/billing-checkout'
+import { startCardCheckout, startWhishCheckout, reconcileDoctor } from '@/lib/billing-checkout'
 import { whishConfigured, whishIsSandbox } from '@/lib/whish'
 
 // Paddle is a full Merchant of Record and owns recurring billing, so it wins
@@ -37,6 +37,10 @@ export async function GET(request: Request) {
     const admin = createAdminClient()
     const doctor = await getBearerDoctor(request, admin)
     if (!doctor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+    // Settle anything this doctor paid for but whose callback never arrived,
+    // before reporting a state that would otherwise say they had not paid.
+    await reconcileDoctor(admin, doctor.id)
 
     const access = await getAccess(admin, doctor.id)
     const provider = getBillingProvider()

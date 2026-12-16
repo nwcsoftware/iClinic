@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import type { Profile } from '@/types'
-import { LayoutDashboard, Users, CalendarDays, FileText, DollarSign, Settings, LogOut, Stethoscope, ClipboardList, UserCog, Clock } from 'lucide-react'
+import { LayoutDashboard, Users, CalendarDays, FileText, DollarSign, Settings, LogOut, Stethoscope, ClipboardList, UserCog, Clock, CreditCard } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 
@@ -14,6 +14,7 @@ const doctorNav = [
   { href: '/prescriptions', label: 'Prescriptions', icon: FileText },
   { href: '/finances', label: 'Finances', icon: DollarSign },
   { href: '/secretaries', label: 'Secretaries', icon: UserCog },
+  { href: '/billing', label: 'Billing', icon: CreditCard },
 ]
 
 // A secretary runs the diary, not the medicine. Prescriptions, patient records

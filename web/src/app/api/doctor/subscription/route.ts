@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getBearerDoctor, getAccess } from '@/lib/doctor-auth'
 import { PLANS } from '@/lib/billing'
 import { whishConfigured, whishIsSandbox } from '@/lib/whish'
+import { reconcileDoctor } from '@/lib/billing-checkout'
 
 // GET /api/doctor/subscription — the doctor's own billing status, their recent
 // payments, and how to pay. Not gated: this is the page they land on when
@@ -12,6 +13,10 @@ export async function GET(request: Request) {
     const admin = createAdminClient()
     const doctor = await getBearerDoctor(request, admin)
     if (!doctor) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+    // Settle anything this doctor paid for but whose callback never arrived,
+    // before reporting a state that would otherwise say they had not paid.
+    await reconcileDoctor(admin, doctor.id)
 
     const access = await getAccess(admin, doctor.id)
 
