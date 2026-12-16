@@ -1,42 +1,45 @@
 import { NextResponse } from 'next/server'
-import { createHmac } from 'crypto'
 import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  deriveOtp,
+  normalizeEmail,
+  OTP_DIGITS,
+  RESEND_COOLDOWN_MS,
+  MAX_SENDS_PER_WINDOW,
+  SEND_WINDOW_MS,
+} from '@/lib/otp'
 
-// Derives a stable 4-digit code from email + timestamp using HMAC-SHA256.
-// No code storage needed — recomputable at verify time from the same inputs.
-function deriveOtp(email: string, sentAt: string): string {
-  // Normalize to epoch ms so the derivation is independent of timestamp string
-  // formatting. send-otp passes a JS ISO string ("…Z") while verify-otp reads the
-  // value back from a Postgres timestamptz column ("…+00:00"); both must hash to
-  // the same input or a correct code would never match.
-  const ts = new Date(sentAt).getTime()
-  const hmac = createHmac('sha256', process.env.SUPABASE_SERVICE_ROLE_KEY!)
-  hmac.update(`${email}:${ts}`)
-  const num = parseInt(hmac.digest('hex').slice(0, 8), 16)
-  return String(num % 10000).padStart(4, '0')
-}
+// Sending a code must never be a way to undo a lockout.
+//
+// This endpoint used to write `attempts: 0, locked_until: null` on every send.
+// Since it needs no authentication and had no rate limit, that handed anyone a
+// loop: guess twice, send again to wipe the counter, guess twice more, for as
+// long as they liked. With a four digit code that is a few thousand requests to
+// walk into an account. The counter and the lockout now belong to verify alone;
+// a send never touches them, and refuses outright while a lockout stands.
 
 export async function POST(request: Request) {
   try {
-    const { email } = await request.json()
-    if (!email) return NextResponse.json({ error: 'Email required' }, { status: 400 })
+    const body = await request.json()
+    if (!body?.email) return NextResponse.json({ error: 'Email required' }, { status: 400 })
+    const email = normalizeEmail(String(body.email))
 
     if (!process.env.RESEND_API_KEY) {
       return NextResponse.json({ error: 'Email service not configured.' }, { status: 500 })
     }
 
     const admin = createAdminClient()
+    const now = Date.now()
 
-    // Check lockout
     const { data: existing } = await admin
       .from('otp_sessions')
-      .select('locked_until')
+      .select('attempts, locked_until, sent_at, send_count, send_window_started_at')
       .eq('email', email)
       .maybeSingle()
 
-    if (existing?.locked_until && new Date(existing.locked_until) > new Date()) {
-      const msLeft = new Date(existing.locked_until).getTime() - Date.now()
-      const minutesLeft = Math.ceil(msLeft / 60000)
+    // A standing lockout blocks the send. Previously this cleared it.
+    if (existing?.locked_until && new Date(existing.locked_until).getTime() > now) {
+      const minutesLeft = Math.ceil((new Date(existing.locked_until).getTime() - now) / 60000)
       return NextResponse.json({
         error: `Too many failed attempts. Try again in ${minutesLeft} minute(s).`,
         locked: true,
@@ -44,10 +47,37 @@ export async function POST(request: Request) {
       }, { status: 429 })
     }
 
-    const sentAt = new Date().toISOString()
+    // One code a minute.
+    if (existing?.sent_at) {
+      const since = now - new Date(existing.sent_at).getTime()
+      if (since < RESEND_COOLDOWN_MS) {
+        const secondsLeft = Math.ceil((RESEND_COOLDOWN_MS - since) / 1000)
+        return NextResponse.json({
+          error: `A code was just sent. Please wait ${secondsLeft} second(s) before asking for another.`,
+          retry_after_seconds: secondsLeft,
+        }, { status: 429 })
+      }
+    }
+
+    // And a ceiling per hour, so the code cannot be rotated indefinitely and the
+    // address cannot be used to post mail at someone.
+    const windowStartedAt = existing?.send_window_started_at
+      ? new Date(existing.send_window_started_at).getTime()
+      : 0
+    const windowIsOpen = windowStartedAt > 0 && now - windowStartedAt < SEND_WINDOW_MS
+    const sendCount = windowIsOpen ? (existing?.send_count ?? 0) : 0
+
+    if (windowIsOpen && sendCount >= MAX_SENDS_PER_WINDOW) {
+      const minutesLeft = Math.ceil((SEND_WINDOW_MS - (now - windowStartedAt)) / 60000)
+      return NextResponse.json({
+        error: `Too many codes requested. Try again in ${minutesLeft} minute(s).`,
+        retry_after_seconds: Math.ceil((SEND_WINDOW_MS - (now - windowStartedAt)) / 1000),
+      }, { status: 429 })
+    }
+
+    const sentAt = new Date(now).toISOString()
     const otpCode = deriveOtp(email, sentAt)
 
-    // Send via Resend
     const fromEmail = process.env.RESEND_FROM_EMAIL ?? 'onboarding@resend.dev'
     const resendRes = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -58,20 +88,20 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         from: fromEmail,
         to: [email],
-        subject: 'Your Clinic System login code',
+        subject: 'Your iClinic login code',
         html: `
           <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;background:#fff;">
             <div style="text-align:center;margin-bottom:24px;">
-              <div style="display:inline-block;background:#2563eb;border-radius:12px;padding:12px 20px;">
-                <span style="color:#fff;font-size:20px;font-weight:bold;">Clinic System</span>
+              <div style="display:inline-block;background:#3056D3;border-radius:12px;padding:12px 20px;">
+                <span style="color:#fff;font-size:20px;font-weight:bold;">iClinic</span>
               </div>
             </div>
             <h2 style="color:#1e293b;margin-bottom:8px;">Your login code</h2>
-            <p style="color:#475569;margin-bottom:24px;">Enter this 4-digit code to sign in. It expires in 5 minutes.</p>
+            <p style="color:#475569;margin-bottom:24px;">Enter this ${OTP_DIGITS}-digit code to sign in. It expires in 5 minutes.</p>
             <div style="background:#f1f5f9;border-radius:12px;padding:28px;text-align:center;margin-bottom:24px;">
-              <span style="font-size:52px;font-weight:bold;letter-spacing:14px;color:#1e40af;font-family:monospace;">${otpCode}</span>
+              <span style="font-size:40px;font-weight:bold;letter-spacing:10px;color:#1e40af;font-family:monospace;">${otpCode}</span>
             </div>
-            <p style="color:#94a3b8;font-size:13px;">If you did not request this code, you can safely ignore this email.</p>
+            <p style="color:#94a3b8;font-size:13px;">If you did not request this code, you can safely ignore this email. Nobody can sign in without it.</p>
           </div>
         `,
       }),
@@ -83,12 +113,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Failed to send email.' }, { status: 500 })
     }
 
-    // Record send time and reset attempts
+    // Record the send. `attempts` and `locked_until` are carried through
+    // untouched -- they are verify's to change, not ours.
     await admin.from('otp_sessions').upsert({
       email,
-      attempts: 0,
-      locked_until: null,
+      attempts: existing?.attempts ?? 0,
+      locked_until: existing?.locked_until ?? null,
       sent_at: sentAt,
+      send_count: sendCount + 1,
+      send_window_started_at: windowIsOpen
+        ? new Date(windowStartedAt).toISOString()
+        : sentAt,
       updated_at: sentAt,
     }, { onConflict: 'email' })
 

@@ -13,7 +13,9 @@ interface OtpDialogProps {
   onClose: () => void
 }
 
-const OTP_LENGTH = 4
+// Keep in step with OTP_DIGITS in lib/otp.ts. Not imported from there:
+// that module pulls in node:crypto, which has no place in a client bundle.
+const OTP_LENGTH = 6
 
 export default function OtpDialog({ open, email, onSuccess, onResend, onClose }: OtpDialogProps) {
   const [digits, setDigits] = useState(Array(OTP_LENGTH).fill(''))
@@ -111,8 +113,15 @@ export default function OtpDialog({ open, email, onSuccess, onResend, onClose }:
       setLocked(false)
       setLockedUntil(null)
       inputs.current[0]?.focus()
-    } catch {
-      setError('Failed to resend code. Please try again.')
+    } catch (err) {
+      // Show what the server actually said. It may be a cooldown ("wait 42
+      // seconds") or a standing lockout, and "please try again" would send the
+      // person straight back into the same refusal.
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to resend code. Please try again.',
+      )
     }
     setLoading(false)
   }
@@ -140,7 +149,7 @@ export default function OtpDialog({ open, email, onSuccess, onResend, onClose }:
         <div className="space-y-5 py-1">
           <div className="flex items-start gap-2 p-3 bg-blue-50 rounded-lg text-sm text-blue-700">
             <Mail className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>A 4-digit code was sent to <strong className="break-all">{email}</strong></span>
+            <span>A {OTP_LENGTH}-digit code was sent to <strong className="break-all">{email}</strong></span>
           </div>
 
           {locked ? (
@@ -154,7 +163,7 @@ export default function OtpDialog({ open, email, onSuccess, onResend, onClose }:
             </div>
           ) : (
             <>
-              <div className="flex gap-3 justify-center" onPaste={handlePaste}>
+              <div className="flex gap-2 justify-center" onPaste={handlePaste}>
                 {digits.map((d, i) => (
                   <input
                     key={i}
@@ -166,8 +175,8 @@ export default function OtpDialog({ open, email, onSuccess, onResend, onClose }:
                     onChange={e => handleChange(i, e.target.value)}
                     onKeyDown={e => handleKeyDown(i, e)}
                     disabled={loading}
-                    className="w-14 text-center text-2xl font-mono font-bold rounded-lg border border-input bg-transparent focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40"
-                    style={{ height: '3.5rem' }}
+                    className="w-11 text-center text-2xl font-mono font-bold rounded-lg border border-input bg-transparent focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40"
+                    style={{ height: '3.25rem' }}
                   />
                 ))}
               </div>

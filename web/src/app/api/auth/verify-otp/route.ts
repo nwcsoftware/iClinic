@@ -1,67 +1,64 @@
 import { NextResponse } from 'next/server'
-import { createHmac, timingSafeEqual } from 'crypto'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-
-function deriveOtp(email: string, sentAt: string): string {
-  // Normalize to epoch ms so the derivation is independent of timestamp string
-  // formatting. send-otp passes a JS ISO string ("…Z") while verify-otp reads the
-  // value back from a Postgres timestamptz column ("…+00:00"); both must hash to
-  // the same input or a correct code would never match.
-  const ts = new Date(sentAt).getTime()
-  const hmac = createHmac('sha256', process.env.SUPABASE_SERVICE_ROLE_KEY!)
-  hmac.update(`${email}:${ts}`)
-  const num = parseInt(hmac.digest('hex').slice(0, 8), 16)
-  return String(num % 10000).padStart(4, '0')
-}
-
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b))
-}
+import {
+  deriveOtp,
+  safeEqual,
+  normalizeEmail,
+  OTP_TTL_MS,
+  MAX_ATTEMPTS,
+  LOCKOUT_MS,
+} from '@/lib/otp'
 
 export async function POST(request: Request) {
   try {
-    const { email, token } = await request.json()
-    if (!email || !token) return NextResponse.json({ error: 'Email and token required' }, { status: 400 })
+    const body = await request.json()
+    if (!body?.email || !body?.token) {
+      return NextResponse.json({ error: 'Email and token required' }, { status: 400 })
+    }
+    const email = normalizeEmail(String(body.email))
+    const token = String(body.token).trim()
 
     const admin = createAdminClient()
+    const now = Date.now()
 
-    // Load session state
     const { data: otpSession } = await admin
       .from('otp_sessions')
-      .select('*')
+      .select('attempts, locked_until, sent_at, send_count, send_window_started_at')
       .eq('email', email)
       .maybeSingle()
 
-    // Check lockout
-    if (otpSession?.locked_until && new Date(otpSession.locked_until) > new Date()) {
-      const msLeft = new Date(otpSession.locked_until).getTime() - Date.now()
-      const minutesLeft = Math.ceil(msLeft / 60000)
+    const lockedUntilMs = otpSession?.locked_until
+      ? new Date(otpSession.locked_until).getTime()
+      : 0
+
+    if (lockedUntilMs > now) {
+      const minutesLeft = Math.ceil((lockedUntilMs - now) / 60000)
       return NextResponse.json({
         error: `Account locked. Try again in ${minutesLeft} minute(s).`,
         locked: true,
-        locked_until: otpSession.locked_until,
+        locked_until: otpSession!.locked_until,
       }, { status: 429 })
     }
 
-    // Check 5-minute expiry
+    // Sitting out a lockout earns a fresh allowance. Without this the stale
+    // count survived the lockout, so the first wrong guess after waiting out
+    // thirty minutes immediately bought another thirty.
+    const priorAttempts = lockedUntilMs > 0 ? 0 : (otpSession?.attempts ?? 0)
+
     if (!otpSession?.sent_at) {
       return NextResponse.json({ error: 'No active code. Please request a new one.', expired: true }, { status: 401 })
     }
-    const age = Date.now() - new Date(otpSession.sent_at).getTime()
-    if (age > 300_000) {
+    if (now - new Date(otpSession.sent_at).getTime() > OTP_TTL_MS) {
       return NextResponse.json({ error: 'Code has expired. Please request a new one.', expired: true }, { status: 401 })
     }
 
-    // Recompute expected code and compare
     const expected = deriveOtp(email, otpSession.sent_at)
-    const correct = safeEqual(token.trim(), expected)
 
-    if (!correct) {
-      const newAttempts = (otpSession?.attempts ?? 0) + 1
-      const lockedUntil = newAttempts >= 3
-        ? new Date(Date.now() + 30 * 60 * 1000).toISOString()
+    if (!safeEqual(token, expected)) {
+      const newAttempts = priorAttempts + 1
+      const lockedUntil = newAttempts >= MAX_ATTEMPTS
+        ? new Date(now + LOCKOUT_MS).toISOString()
         : null
 
       await admin.from('otp_sessions').upsert({
@@ -69,7 +66,9 @@ export async function POST(request: Request) {
         attempts: newAttempts,
         locked_until: lockedUntil,
         sent_at: otpSession.sent_at,
-        updated_at: new Date().toISOString(),
+        send_count: otpSession.send_count ?? 0,
+        send_window_started_at: otpSession.send_window_started_at ?? null,
+        updated_at: new Date(now).toISOString(),
       }, { onConflict: 'email' })
 
       if (lockedUntil) {
@@ -80,14 +79,13 @@ export async function POST(request: Request) {
         }, { status: 429 })
       }
 
-      const remaining = 3 - newAttempts
       return NextResponse.json({
-        error: `Invalid code. ${remaining} attempt(s) remaining.`,
-        attempts_remaining: remaining,
+        error: `Invalid code. ${MAX_ATTEMPTS - newAttempts} attempt(s) remaining.`,
+        attempts_remaining: MAX_ATTEMPTS - newAttempts,
       }, { status: 401 })
     }
 
-    // Code is correct — create a real session via Supabase magic link exchange
+    // Correct. Mint a real session through Supabase.
     const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
       type: 'magiclink',
       email,
@@ -110,13 +108,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Failed to establish session.' }, { status: 500 })
     }
 
-    // Reset attempts on success
+    // Spend the code so the same one cannot be replayed, and give the address a
+    // clean slate. The code is retired by backdating the send time out of the
+    // validity window rather than clearing it, because sent_at is NOT NULL --
+    // and an upsert that violates that would fail silently here, leaving the
+    // code live for the rest of its five minutes.
     await admin.from('otp_sessions').upsert({
       email,
       attempts: 0,
       locked_until: null,
-      sent_at: otpSession.sent_at,
-      updated_at: new Date().toISOString(),
+      sent_at: new Date(0).toISOString(),
+      send_count: 0,
+      send_window_started_at: null,
+      updated_at: new Date(now).toISOString(),
     }, { onConflict: 'email' })
 
     return NextResponse.json({ ok: true })

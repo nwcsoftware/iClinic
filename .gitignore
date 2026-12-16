@@ -32,3 +32,6 @@ yarn-error.log*
 
 # keep env templates
 !**/.env.example
+
+# Supabase CLI scratch
+supabase/.temp/

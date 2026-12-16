@@ -1,4 +1,14 @@
 -- ---------------------------------------------------------------------------
+-- SUPERSEDED BY 0013. This migration is a no-op and always was.
+--
+-- It revokes two columns from roles that hold a table wide SELECT on the same
+-- table. PostgreSQL privileges are additive, so the table grant keeps covering
+-- every column and nothing is actually revoked -- the statement succeeds and
+-- changes nothing. 0013 does this correctly. Left in place because it has
+-- already been applied; harmless to re-run.
+-- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
 -- Stop one doctor reading another's registration IP and device.
 --
 -- Every signed-in user can read the whole profiles table, which is deliberate:
