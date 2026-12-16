@@ -31,11 +31,24 @@ export async function POST(request: Request) {
     const admin = createAdminClient()
     const now = Date.now()
 
-    const { data: existing } = await admin
+    const { data: existing, error: readError } = await admin
       .from('otp_sessions')
       .select('attempts, locked_until, sent_at, send_count, send_window_started_at')
       .eq('email', email)
       .maybeSingle()
+
+    // Fail closed. If this read fails -- most likely because migration 0014 has
+    // not run and send_count does not exist yet -- then `existing` is null, and
+    // carrying on would skip the lockout and the cooldown and send a code
+    // anyway. That is the exact hole this route was changed to close, so a read
+    // we cannot trust refuses the send instead of quietly sending unthrottled.
+    if (readError) {
+      console.error('send-otp could not read otp_sessions:', readError)
+      return NextResponse.json(
+        { error: 'Login codes are temporarily unavailable. Please try again shortly.' },
+        { status: 503 },
+      )
+    }
 
     // A standing lockout blocks the send. Previously this cleared it.
     if (existing?.locked_until && new Date(existing.locked_until).getTime() > now) {
