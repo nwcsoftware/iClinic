@@ -5,7 +5,7 @@ import {
 } from 'react-native'
 import { MaterialCommunityIcons, Feather } from '@expo/vector-icons'
 import { supabase } from '../lib/supabase'
-import { loginWithPassword } from '../lib/api'
+import { loginWithPassword, sendEmailCode, verifyEmailCode } from '../lib/api'
 import { colors, radius, shadow, type } from '../lib/theme'
 import { useI18n } from '../lib/i18n'
 import { AmbientBackground, FadeInUp } from '../components/motion'
@@ -46,21 +46,68 @@ export default function AuthScreen({ onAuthed, onBack }: { onAuthed: () => void;
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
+  // Two ways in. Password is for people who already have one -- doctors, and
+  // patients who set one up. The code is the only route for a brand new
+  // patient, because this screen had no way to create an account at all.
+  const [mode, setMode] = useState<'password' | 'code'>('password')
+  const [code, setCode] = useState('')
+  const [codeSent, setCodeSent] = useState(false)
+
+  // Both ways end here: store the session, then let the app decide which shell
+  // to open into.
+  async function adopt(tokens: { access_token: string; refresh_token: string }) {
+    const { data, error: sErr } = await supabase.auth.setSession(tokens)
+    if (sErr) throw new Error(sErr.message)
+    if (!data.session) throw new Error(t('auth.sessionFailed'))
+    onAuthed()
+  }
+
+  async function handleSendCode() {
+    if (!username.trim()) { setError(t('auth.enterEmail')); return }
+    setError('')
+    setLoading(true)
+    try {
+      await sendEmailCode(username)
+      setCodeSent(true)
+      setCode('')
+    } catch (e) {
+      // Surface what the server said: it may be a cooldown or a lockout, and
+      // "try again" would send someone straight back into the same refusal.
+      setError(e instanceof Error ? e.message : t('auth.failed'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function handleVerifyCode() {
+    if (code.trim().length !== 6) { setError(t('auth.enterCode')); return }
+    setError('')
+    setLoading(true)
+    try {
+      await adopt(await verifyEmailCode(username, code))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('auth.failed'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function switchMode(next: 'password' | 'code') {
+    setMode(next)
+    setError('')
+    setCode('')
+    setCodeSent(false)
+  }
+
   async function handleLogin() {
     if (!username.trim() || !password) { setError(t('auth.enterBoth')); return }
     setError('')
     setLoading(true)
     try {
-      const { access_token, refresh_token } = await loginWithPassword(username, password)
-
       // setSession returns the stored session, so there is nothing to wait for.
       // This used to poll getSession up to ten times with 120ms sleeps between
       // them, which added over a second to a login that had already succeeded.
-      const { data, error: sErr } = await supabase.auth.setSession({ access_token, refresh_token })
-      if (sErr) throw new Error(sErr.message)
-      if (!data.session) throw new Error(t('auth.sessionFailed'))
-
-      onAuthed()
+      await adopt(await loginWithPassword(username, password))
     } catch (e) {
       setError(e instanceof Error ? e.message : t('auth.failed'))
     } finally {
@@ -101,36 +148,94 @@ export default function AuthScreen({ onAuthed, onBack }: { onAuthed: () => void;
             // worth having, and the keyboard still types a plain username.
             keyboardType="email-address"
             value={username}
-            onChangeText={(t) => { setUsername(t); if (error) setError('') }}
+            onChangeText={(v) => { setUsername(v); if (error) setError('') }}
             editable={!loading}
           />
 
-          <Text style={[styles.label, { marginTop: 16 }]}>{t('auth.password')}</Text>
-          <View style={styles.passWrap}>
-            <TextInput
-              style={styles.passInput}
-              placeholder="••••••••"
-              placeholderTextColor={colors.textFaint}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry={!showPass}
-              value={password}
-              onChangeText={(t) => { setPassword(t); if (error) setError('') }}
-              onSubmitEditing={handleLogin}
-              editable={!loading}
-            />
-            <Pressable onPress={() => setShowPass((s) => !s)} hitSlop={10} style={styles.eye}>
-              <Feather name={showPass ? 'eye-off' : 'eye'} size={18} color={colors.textFaint} />
-            </Pressable>
-          </View>
+          {mode === 'password' ? (
+            <>
+              <Text style={[styles.label, { marginTop: 16 }]}>{t('auth.password')}</Text>
+              <View style={styles.passWrap}>
+                <TextInput
+                  style={styles.passInput}
+                  placeholder="••••••••"
+                  placeholderTextColor={colors.textFaint}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry={!showPass}
+                  value={password}
+                  onChangeText={(v) => { setPassword(v); if (error) setError('') }}
+                  onSubmitEditing={handleLogin}
+                  editable={!loading}
+                />
+                <Pressable onPress={() => setShowPass((v) => !v)} hitSlop={10} style={styles.eye}>
+                  <Feather name={showPass ? 'eye-off' : 'eye'} size={18} color={colors.textFaint} />
+                </Pressable>
+              </View>
 
-          <Pressable
-            onPress={handleLogin}
-            disabled={loading}
-            style={({ pressed }) => [styles.button, pressed && { backgroundColor: colors.brandDark }, loading && { opacity: 0.6 }]}
-          >
-            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{t('auth.signIn')}</Text>}
-          </Pressable>
+              <Pressable
+                onPress={handleLogin}
+                disabled={loading}
+                style={({ pressed }) => [styles.button, pressed && { backgroundColor: colors.brandDark }, loading && { opacity: 0.6 }]}
+              >
+                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{t('auth.signIn')}</Text>}
+              </Pressable>
+
+              <Pressable onPress={() => switchMode('code')} hitSlop={8} style={styles.altLink}>
+                <Text style={styles.altLinkText}>{t('auth.codeSignIn')}</Text>
+              </Pressable>
+              <Text style={styles.altHint}>{t('auth.newHere')}</Text>
+            </>
+          ) : !codeSent ? (
+            <>
+              <Pressable
+                onPress={handleSendCode}
+                disabled={loading}
+                style={({ pressed }) => [styles.button, pressed && { backgroundColor: colors.brandDark }, loading && { opacity: 0.6 }]}
+              >
+                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{t('auth.sendCode')}</Text>}
+              </Pressable>
+
+              <Pressable onPress={() => switchMode('password')} hitSlop={8} style={styles.altLink}>
+                <Text style={styles.altLinkText}>{t('auth.passwordSignIn')}</Text>
+              </Pressable>
+              <Text style={styles.altHint}>{t('auth.newHere')}</Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.sentNote}>
+                {t('auth.codeSentTo')} <Text style={styles.sentEmail}>{username.trim().toLowerCase()}</Text>
+              </Text>
+
+              <Text style={[styles.label, { marginTop: 16 }]}>{t('auth.codeLabel')}</Text>
+              <TextInput
+                style={styles.codeInput}
+                placeholder="000000"
+                placeholderTextColor={colors.textFaint}
+                keyboardType="number-pad"
+                maxLength={6}
+                value={code}
+                onChangeText={(v) => { setCode(v.replace(/[^0-9]/g, '')); if (error) setError('') }}
+                onSubmitEditing={handleVerifyCode}
+                editable={!loading}
+              />
+
+              <Pressable
+                onPress={handleVerifyCode}
+                disabled={loading}
+                style={({ pressed }) => [styles.button, pressed && { backgroundColor: colors.brandDark }, loading && { opacity: 0.6 }]}
+              >
+                {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{t('auth.verify')}</Text>}
+              </Pressable>
+
+              <Pressable onPress={handleSendCode} disabled={loading} hitSlop={8} style={styles.altLink}>
+                <Text style={styles.altLinkText}>{t('auth.resend')}</Text>
+              </Pressable>
+              <Pressable onPress={() => { setCodeSent(false); setCode(''); setError('') }} hitSlop={8} style={styles.altLink}>
+                <Text style={styles.altLinkText}>{t('auth.differentEmail')}</Text>
+              </Pressable>
+            </>
+          )}
 
           {error ? (
             <View style={styles.errorBox}>
@@ -195,6 +300,25 @@ const styles = StyleSheet.create({
     paddingRight: 48, paddingVertical: 14, fontSize: 16, color: colors.ink, backgroundColor: '#FAFBFD',
   },
   eye: { position: 'absolute', right: 14, padding: 4 },
+  altLink: { alignItems: 'center', marginTop: 14 },
+  altLinkText: {
+    color: colors.brand, fontSize: 14.5, fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
+  altHint: {
+    color: colors.textFaint, fontSize: 12.5, textAlign: 'center',
+    marginTop: 10, lineHeight: 18,
+  },
+  sentNote: {
+    color: colors.textMuted, fontSize: 14, textAlign: 'center',
+    marginTop: 16, lineHeight: 20,
+  },
+  sentEmail: { color: colors.ink, fontWeight: '700' },
+  codeInput: {
+    borderWidth: 1.5, borderColor: colors.border, borderRadius: radius.md,
+    paddingHorizontal: 16, paddingVertical: 14, fontSize: 26, letterSpacing: 8,
+    textAlign: 'center', color: colors.ink, backgroundColor: '#FAFBFD',
+  },
   button: {
     backgroundColor: colors.brand, borderRadius: radius.md, paddingVertical: 15,
     alignItems: 'center', justifyContent: 'center', marginTop: 18, minHeight: 52,

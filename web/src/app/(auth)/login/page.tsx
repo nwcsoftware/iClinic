@@ -41,14 +41,21 @@ export default function LoginPage() {
 
   // The dialog asks for a fresh code when the first one expires or never
   // arrived; the same endpoint the registration flow uses.
-  async function resendCode() {
+  //
+  // Takes the address explicitly because the unconfirmed-account branch below
+  // needs to send before React has committed setOtpEmail.
+  async function sendCodeTo(address: string) {
     const res = await fetch('/api/auth/send-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: otpEmail }),
+      body: JSON.stringify({ email: address }),
     })
-    const body = await res.json()
+    const body = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(body.error ?? 'Could not send another code.')
+  }
+
+  async function resendCode() {
+    await sendCodeTo(otpEmail)
   }
 
   async function handleLogin(e: React.SyntheticEvent<HTMLFormElement>) {
@@ -63,8 +70,24 @@ export default function LoginPage() {
       // Supabase says "Email not confirmed" for an account that exists but has
       // never verified, which is a different problem from a wrong password.
       if (/not confirmed/i.test(authError.message)) {
+        // Send one. The dialog announces that a code "was sent" and counts down
+        // five minutes against it, and this branch used to open the dialog
+        // without asking for anything -- leaving someone watching a timer for
+        // an email nobody had sent. It was almost unreachable while accounts
+        // were created pre-confirmed; now that registration leaves them
+        // unconfirmed, it is the ordinary way back in for anyone who closed the
+        // dialog the first time.
         setOtpEmail(email)
-        setOtpOpen(true)
+        try {
+          await sendCodeTo(email)
+          setOtpOpen(true)
+        } catch (sendErr) {
+          setError(
+            sendErr instanceof Error
+              ? sendErr.message
+              : 'That account still needs confirming, but we could not send a code just now.',
+          )
+        }
         setLoading(false)
         return
       }

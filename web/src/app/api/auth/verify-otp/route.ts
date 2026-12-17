@@ -19,6 +19,12 @@ export async function POST(request: Request) {
     const email = normalizeEmail(String(body.email))
     const token = String(body.token).trim()
 
+    // The web gets its session as an httpOnly cookie and wants nothing in the
+    // body. The patient app is not a browser on this origin and cannot use that
+    // cookie, so it asks for the tokens instead. Opt-in, so the web's session
+    // never becomes readable by script on the page.
+    const wantsTokens = body.mode === 'token'
+
     const admin = createAdminClient()
     const now = Date.now()
 
@@ -96,8 +102,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Failed to create session.' }, { status: 500 })
     }
 
+    // Confirm the address HERE, before the magic link is redeemed below.
+    //
+    // Order is not cosmetic. Redeeming a magic link for an address that has
+    // never been confirmed does confirm it -- and silently discards the
+    // password the account was created with, leaving the person unable to sign
+    // in again with the password they just chose. Confirming through the admin
+    // API first keeps the password intact, and the redemption that follows is
+    // then harmless. Both halves of that were measured against this project's
+    // own Supabase before being relied on here.
+    const authUser = linkData.user
+    if (authUser && !authUser.email_confirmed_at) {
+      const { error: confirmError } = await admin.auth.admin.updateUserById(
+        authUser.id,
+        { email_confirm: true },
+      )
+      if (confirmError) {
+        console.error('could not confirm address:', confirmError)
+        return NextResponse.json({ error: 'Failed to confirm your email.' }, { status: 500 })
+      }
+    }
+
     const supabase = await createClient()
-    const { error: sessionError } = await supabase.auth.verifyOtp({
+    const { data: sessionData, error: sessionError } = await supabase.auth.verifyOtp({
       email,
       token: linkData.properties.email_otp,
       type: 'email',
@@ -122,6 +149,18 @@ export async function POST(request: Request) {
       send_window_started_at: null,
       updated_at: new Date(now).toISOString(),
     }, { onConflict: 'email' })
+
+    if (wantsTokens) {
+      const session = sessionData?.session
+      if (!session) {
+        return NextResponse.json({ error: 'Failed to establish session.' }, { status: 500 })
+      }
+      return NextResponse.json({
+        ok: true,
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+      })
+    }
 
     return NextResponse.json({ ok: true })
   } catch (err) {

@@ -16,10 +16,20 @@ export async function POST(request: Request) {
     const { ip, device } = getRequestMeta(request)
     const admin = createAdminClient()
 
+    // Created UNCONFIRMED. This used to be email_confirm: true, which made the
+    // code we email out pure theatre: the account was live and password-usable
+    // the instant this route returned, so dismissing the verification dialog
+    // left a working account behind. Worse, nothing tied the account to the
+    // address -- anyone could register a colleague's email and use it.
+    //
+    // Now the account cannot be signed into until the code is entered. Supabase
+    // rejects a password sign-in for an unconfirmed address with
+    // "Email not confirmed", which the login page already catches and turns
+    // into the code dialog, so someone who closes the dialog is not stranded.
     const { data: auth, error: authError } = await admin.auth.admin.createUser({
       email,
       password,
-      email_confirm: true,
+      email_confirm: false,
     })
     if (authError) return NextResponse.json({ error: authError.message }, { status: 400 })
 

@@ -322,3 +322,47 @@ export async function getMyAppointments(): Promise<Appointment[]> {
   const body = await jsonOrThrow(res)
   return body.appointments ?? []
 }
+
+// --- Email code sign-in, which doubles as sign-up ---------------------------
+//
+// The patient app had no way to create an account at all: the only screen was
+// a password form, and nothing anywhere called the sign-up helpers sitting in
+// lib/supabase.ts. A new patient could install the app and get no further.
+//
+// These two go to the same endpoints the web portal uses, so there is one code
+// path, one email template, and one set of rate limits rather than a second
+// implementation that has to be hardened all over again. Supabase creates the
+// account when a code is verified for an address that has none, so the same
+// two calls serve a returning patient and a new one.
+
+/** Emails a login code. Throws with the server's reason, which may be a cooldown. */
+export async function sendEmailCode(email: string): Promise<void> {
+  const res = await fetch(`${API_URL}/api/auth/send-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error ?? 'Could not send a code. Try again.')
+}
+
+/**
+ * Exchanges the code for session tokens.
+ *
+ * `mode: 'token'` is what makes this usable here: without it the endpoint only
+ * sets a cookie for the web portal's own origin, which this app cannot read.
+ */
+export async function verifyEmailCode(
+  email: string,
+  token: string,
+): Promise<{ access_token: string; refresh_token: string }> {
+  const res = await fetch(`${API_URL}/api/auth/verify-otp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim().toLowerCase(), token: token.trim(), mode: 'token' }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(body.error ?? 'That code was not accepted.')
+  if (!body.access_token || !body.refresh_token) throw new Error('Could not sign you in. Try again.')
+  return { access_token: body.access_token, refresh_token: body.refresh_token }
+}
