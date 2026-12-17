@@ -24,7 +24,7 @@ const STATUS_COLORS: Record<AppointmentStatus, string> = {
 
 const emptyForm = {
   patient_id: '', appointment_date: new Date().toISOString().split('T')[0],
-  start_time: '09:00', end_time: '', reason: '', notes: '', base_price: '0', currency: 'SAR'
+  start_time: '09:00', end_time: '', reason: '', notes: '', base_price: '0', currency: 'USD'
 }
 
 export default function AppointmentsPage() {
@@ -288,7 +288,7 @@ export default function AppointmentsPage() {
                   <Input type="time" value={form.end_time} onChange={set('end_time')} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Price (SAR)</Label>
+                  <Label>Price (USD)</Label>
                   <Input type="number" min="0" step="0.01" value={form.base_price} onChange={set('base_price')} />
                 </div>
               </div>

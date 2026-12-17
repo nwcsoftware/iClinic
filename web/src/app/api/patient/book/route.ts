@@ -90,7 +90,7 @@ export async function POST(request: Request) {
       discount_amount: 0,
       net_amount: 0,
       payment_status: 'pending',
-      currency: 'SAR',
+      currency: 'USD',
     })
 
     void ip

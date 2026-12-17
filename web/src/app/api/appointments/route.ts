@@ -45,7 +45,7 @@ export async function POST(request: Request) {
       discount_amount: 0,
       net_amount: price,
       payment_status: 'pending',
-      currency: currency ?? 'SAR',
+      currency: currency ?? 'USD',
     })
 
     return NextResponse.json(appt, { status: 201 })

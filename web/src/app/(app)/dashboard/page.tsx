@@ -162,14 +162,14 @@ export default function DashboardPage() {
         />
         <StatCard
           title="Revenue This Month"
-          value={`SAR ${(stats?.monthRevenue ?? 0).toLocaleString()}`}
+          value={`$${(stats?.monthRevenue ?? 0).toLocaleString()}`}
           sub="paid appointments"
           icon={TrendingUp}
           color={{ bg: 'var(--icl-brand-soft)', fg: 'var(--icl-brand-dark)' }}
         />
         <StatCard
           title="Pending Payments"
-          value={`SAR ${(stats?.pendingPayments ?? 0).toLocaleString()}`}
+          value={`$${(stats?.pendingPayments ?? 0).toLocaleString()}`}
           sub="awaiting collection"
           icon={DollarSign}
           color={{ bg: 'var(--icl-amber-bg)', fg: 'var(--icl-amber)' }}

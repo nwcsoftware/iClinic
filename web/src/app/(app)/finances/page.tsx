@@ -160,7 +160,7 @@ export default function FinancesPage() {
             </div>
             <div>
               <p className="text-xs text-slate-400">Collected</p>
-              <p className="text-xl font-bold text-slate-800">SAR {totalPaid.toLocaleString()}</p>
+              <p className="text-xl font-bold text-slate-800">${totalPaid.toLocaleString()}</p>
             </div>
           </CardContent>
         </Card>
@@ -171,7 +171,7 @@ export default function FinancesPage() {
             </div>
             <div>
               <p className="text-xs text-slate-400">Pending</p>
-              <p className="text-xl font-bold text-slate-800">SAR {totalPending.toLocaleString()}</p>
+              <p className="text-xl font-bold text-slate-800">${totalPending.toLocaleString()}</p>
             </div>
           </CardContent>
         </Card>
@@ -182,7 +182,7 @@ export default function FinancesPage() {
             </div>
             <div>
               <p className="text-xs text-slate-400">Waived</p>
-              <p className="text-xl font-bold text-slate-800">SAR {totalWaived.toLocaleString()}</p>
+              <p className="text-xl font-bold text-slate-800">${totalWaived.toLocaleString()}</p>
             </div>
           </CardContent>
         </Card>
