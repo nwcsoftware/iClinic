@@ -92,10 +92,12 @@ export async function POST(request: Request) {
     }
 
     // Correct. Mint a real session through Supabase.
-    const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
-      type: 'magiclink',
-      email,
-    })
+    //
+    // generateLink creates the account when the address has none, which is what
+    // makes this endpoint double as sign-up for patients.
+    const issueLink = () => admin.auth.admin.generateLink({ type: 'magiclink', email })
+
+    let { data: linkData, error: linkError } = await issueLink()
 
     if (linkError || !linkData?.properties?.email_otp) {
       console.error('generateLink error:', linkError)
@@ -120,6 +122,17 @@ export async function POST(request: Request) {
       if (confirmError) {
         console.error('could not confirm address:', confirmError)
         return NextResponse.json({ error: 'Failed to confirm your email.' }, { status: 500 })
+      }
+
+      // Confirming invalidates the link issued a moment ago -- redeeming it now
+      // comes back otp_expired -- so take a fresh one. Safe to reissue here
+      // precisely because the address is already confirmed: it is the
+      // redemption against a NEVER-confirmed account that discards the
+      // password, and that can no longer happen.
+      ;({ data: linkData, error: linkError } = await issueLink())
+      if (linkError || !linkData?.properties?.email_otp) {
+        console.error('generateLink (post-confirm) error:', linkError)
+        return NextResponse.json({ error: 'Failed to create session.' }, { status: 500 })
       }
     }
 
