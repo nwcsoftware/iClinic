@@ -63,9 +63,13 @@ export async function notifyAdmin(input: {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: process.env.RESEND_FROM_EMAIL ?? 'onboarding@resend.dev',
+        // Display name and a plain-text part, for the same reason send-otp has
+        // them: a bare mailbox sending HTML-only mail is the shape filters
+        // distrust, and these land in the operator's own inbox.
+        from: `${process.env.RESEND_FROM_NAME ?? 'iClinic'} <${process.env.RESEND_FROM_EMAIL ?? 'onboarding@resend.dev'}>`,
         to: [to],
         subject: input.subject,
+        text: html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
         html,
       }),
     })

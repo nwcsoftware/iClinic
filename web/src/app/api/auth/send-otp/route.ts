@@ -91,7 +91,36 @@ export async function POST(request: Request) {
     const sentAt = new Date(now).toISOString()
     const otpCode = deriveOtp(email, sentAt)
 
+    // Deliverability, not decoration. A one-off code from a domain that has
+    // only just started sending is exactly the shape of mail filters distrust,
+    // so the message carries the things a legitimate transactional mail has and
+    // bulk mail usually does not:
+    //
+    //   * a plain-text alternative. HTML-only is one of the oldest and
+    //     strongest spam signals, and this message had no text part at all;
+    //   * a display name on the From address, rather than a bare mailbox;
+    //   * a Reply-To, when one is configured, so the mail is answerable;
+    //   * the code in the subject, which is what every large sender does and
+    //     also means the person can read it from the notification.
+    //
+    // What none of this fixes is reputation: the domain started sending this
+    // week and has no history with the big mailbox providers. That improves as
+    // real people receive these and open them.
     const fromEmail = process.env.RESEND_FROM_EMAIL ?? 'onboarding@resend.dev'
+    const fromName = process.env.RESEND_FROM_NAME ?? 'iClinic'
+    const replyTo = process.env.RESEND_REPLY_TO
+
+    const text = [
+      `${otpCode} is your iClinic verification code.`,
+      '',
+      `Enter it to finish signing in. The code expires in 5 minutes and can only be used once.`,
+      '',
+      'If you did not ask to sign in, you can ignore this email. Nobody can sign in without this code, and it will stop working shortly.',
+      '',
+      'iClinic',
+      'https://iclinic.health',
+    ].join('\n')
+
     const resendRes = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -99,22 +128,30 @@ export async function POST(request: Request) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: fromEmail,
+        from: `${fromName} <${fromEmail}>`,
         to: [email],
-        subject: 'Your iClinic login code',
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        subject: `${otpCode} is your iClinic verification code`,
+        text,
         html: `
-          <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;background:#fff;">
-            <div style="text-align:center;margin-bottom:24px;">
-              <div style="display:inline-block;background:#3056D3;border-radius:12px;padding:12px 20px;">
-                <span style="color:#fff;font-size:20px;font-weight:bold;">iClinic</span>
-              </div>
+          <div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:480px;margin:0 auto;padding:32px 20px;background:#fff;color:#1e293b;">
+            <div style="margin-bottom:28px;">
+              <span style="font-size:19px;font-weight:700;color:#3056D3;">iClinic</span>
             </div>
-            <h2 style="color:#1e293b;margin-bottom:8px;">Your login code</h2>
-            <p style="color:#475569;margin-bottom:24px;">Enter this ${OTP_DIGITS}-digit code to sign in. It expires in 5 minutes.</p>
-            <div style="background:#f1f5f9;border-radius:12px;padding:28px;text-align:center;margin-bottom:24px;">
-              <span style="font-size:40px;font-weight:bold;letter-spacing:10px;color:#1e40af;font-family:monospace;">${otpCode}</span>
+            <p style="font-size:15px;line-height:22px;margin:0 0 20px;">
+              Enter this ${OTP_DIGITS}-digit code to finish signing in. It expires in 5 minutes and can only be used once.
+            </p>
+            <div style="background:#f1f5f9;border-radius:12px;padding:24px;text-align:center;margin-bottom:22px;">
+              <span style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1e40af;font-family:Menlo,Consolas,monospace;">${otpCode}</span>
             </div>
-            <p style="color:#94a3b8;font-size:13px;">If you did not request this code, you can safely ignore this email. Nobody can sign in without it.</p>
+            <p style="font-size:14px;line-height:21px;color:#475569;margin:0 0 18px;">
+              If you did not ask to sign in, you can ignore this email. Nobody can sign in
+              without this code, and it will stop working shortly.
+            </p>
+            <p style="font-size:12.5px;line-height:19px;color:#94a3b8;margin:24px 0 0;border-top:1px solid #e2e8f0;padding-top:16px;">
+              iClinic &middot; Book appointments with doctors across Lebanon &middot;
+              <a href="https://iclinic.health" style="color:#94a3b8;">iclinic.health</a>
+            </p>
           </div>
         `,
       }),
